@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Pencil, Search, Users } from 'lucide-react';
+import { Award, Download, Pencil, Search, Upload, Users } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Card, CardHeader, CardTitle, CardBody } from '../../components/Card';
 import { DataTable, PersonCell } from '../../components/DataTable';
 import { Modal } from '../../components/Modal';
 import { NomineeForm } from '../../components/NomineeForm';
+import { BulkUploadModal } from '../../components/bulk/BulkUploadModal';
+import { downloadBulkFile, extractApiErrorMessage, getBulkEndpointBase } from '../../components/bulk/useBulkUpload';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString() : '—');
@@ -26,12 +28,15 @@ export default function NominatorDashboard() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [editingNominee, setEditingNominee] = useState(null);
+  const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
   const debouncedSearch = useDebouncedValue(search);
 
   useEffect(() => {
     setSearch('');
     setPage(1);
     setEditingNominee(null);
+    setIsBulkOpen(false);
   }, [activeTab]);
   useEffect(() => setPage(1), [debouncedSearch, limit]);
 
@@ -97,6 +102,24 @@ export default function NominatorDashboard() {
     },
   ];
 
+  const pluralLabel = kind === 'trainee' ? 'Trainees' : 'Mentors';
+
+  const handleDownloadTemplate = async () => {
+    setIsDownloadingTemplate(true);
+    try {
+      await downloadBulkFile(
+        `${getBulkEndpointBase(kind)}/template`,
+        `${kind}s_bulk_upload_template.xlsx`
+      );
+      showToast(`${pluralLabel} template downloaded`);
+    } catch (err) {
+      const msg = await extractApiErrorMessage(err, 'Failed to download template');
+      showToast(msg, 'error');
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
+
   const tabs = [
     { key: 'trainees', label: `Nominate Trainees (${dashboard?.totalTraineesNominated ?? 0})`, icon: Users },
     { key: 'mentors', label: `Nominate Mentors (${dashboard?.totalMentorsNominated ?? 0})`, icon: Award },
@@ -146,10 +169,30 @@ export default function NominatorDashboard() {
         </Card>
 
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h3 className="text-sm font-bold text-slate-800">
-              Your Nominated {kind === 'trainee' ? 'Trainees' : 'Mentors'}
-            </h3>
+          <div className="space-y-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h3 className="text-sm font-bold text-slate-800">
+                Your Nominated {pluralLabel}
+              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadTemplate}
+                  disabled={isDownloadingTemplate}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4 text-slate-600" />
+                  {isDownloadingTemplate ? 'Downloading…' : 'Download Template'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkOpen(true)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                >
+                  <Upload className="w-4 h-4" /> Bulk Upload {pluralLabel}
+                </button>
+              </div>
+            </div>
             <div className="relative w-full sm:w-72">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
@@ -180,6 +223,17 @@ export default function NominatorDashboard() {
           />
         </div>
       </div>
+
+      <BulkUploadModal
+        kind={kind}
+        role="nominator"
+        isOpen={isBulkOpen}
+        onClose={() => setIsBulkOpen(false)}
+        onImported={() => {
+          queryClient.invalidateQueries({ queryKey: ['myNominees'] });
+          queryClient.invalidateQueries({ queryKey: ['nominatorDashboard'] });
+        }}
+      />
 
       <Modal
         isOpen={!!editingNominee}

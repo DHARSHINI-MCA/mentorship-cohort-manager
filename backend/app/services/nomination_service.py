@@ -62,6 +62,39 @@ class NominationService:
                 )
 
     @staticmethod
+    def _build_nominee_doc(
+        kind: str,
+        data,
+        nominated_by_user: dict,
+        cohort_id: Optional[str] = None,
+        profile_id: Optional[ObjectId] = None,
+        now: Optional[datetime] = None,
+        bulk_upload_id: Optional[str] = None,
+    ) -> dict:
+        doc = data.model_dump()
+        doc["email"] = str(doc["email"]).lower()
+        doc["employeeId"] = str(doc.get("employeeId") or "").strip()
+        doc["department"] = doc.get("department") or ""
+        doc["skills"] = doc.get("skills") or []
+        created_at = now or datetime.now(timezone.utc)
+        pid = profile_id or ObjectId()
+        doc["cohortId"] = cohort_id
+        if kind == "mentor":
+            doc["cohortIds"] = [cohort_id] if cohort_id else []
+        if cohort_id:
+            doc["cohortAssignmentHistory"] = [{"fromCohortId": None, "toCohortId": cohort_id, "at": created_at}]
+        doc["nominatedBy"] = nominated_by_user["id"]
+        doc["createdAt"] = created_at
+        if kind == "mentor":
+            doc["userId"] = None
+        else:
+            doc["mentorId"] = None
+        if bulk_upload_id is not None:
+            doc["bulkUploadId"] = bulk_upload_id
+        doc["_id"] = pid
+        return doc
+
+    @staticmethod
     async def _create_nominee(
         db: AsyncIOMotorDatabase,
         kind: str,
@@ -69,34 +102,25 @@ class NominationService:
         nominated_by_user: dict,
         cohort_id: Optional[str] = None,
     ) -> dict:
-        doc = data.model_dump()
-        doc["email"] = str(doc["email"]).lower()
-        doc["employeeId"] = str(doc.get("employeeId") or "").strip()
-        doc["department"] = doc.get("department") or ""
-        doc["skills"] = doc.get("skills") or []
+        email = str(data.email).lower()
+        employee_id = str(data.employeeId or "").strip()
         profile_id = ObjectId()
         await claim_person_identity(
             db,
             owner_type=kind,
             owner_id=str(profile_id),
-            email=doc["email"],
-            employee_id=doc["employeeId"],
+            email=email,
+            employee_id=employee_id,
         )
-        await NominationService._ensure_not_duplicate(db, kind, doc["email"])
+        await NominationService._ensure_not_duplicate(db, kind, email)
 
-        doc["cohortId"] = cohort_id
-        if kind == "mentor":
-            doc["cohortIds"] = [cohort_id] if cohort_id else []
-        if cohort_id:
-            doc["cohortAssignmentHistory"] = [{"fromCohortId": None, "toCohortId": cohort_id, "at": datetime.now(timezone.utc)}]
-        doc["nominatedBy"] = nominated_by_user["id"]
-        doc["createdAt"] = datetime.now(timezone.utc)
-        if kind == "mentor":
-            doc["userId"] = None
-        else:
-            doc["mentorId"] = None
-
-        doc["_id"] = profile_id
+        doc = NominationService._build_nominee_doc(
+            kind,
+            data,
+            nominated_by_user,
+            cohort_id=cohort_id,
+            profile_id=profile_id,
+        )
         try:
             await db[KIND_COLLECTION[kind]].insert_one(doc)
         except Exception:
@@ -417,6 +441,7 @@ class NominationService:
         kind: str,
         cohort_id: str,
         ids: List[str],
+        actor: Optional[dict] = None,
     ) -> dict:
         """Admin adds nominees from the pool to a cohort."""
         try:
@@ -443,37 +468,176 @@ class NominationService:
             )
 
         collection = db[KIND_COLLECTION[kind]]
-        allocated, skipped = 0, []
-        for raw_id in ids:
+        if kind == "mentor":
+            allocated, skipped = 0, []
+            for raw_id in ids:
+                try:
+                    object_id = ObjectId(str(raw_id))
+                except Exception:
+                    skipped.append({"id": str(raw_id), "reason": "Invalid ID"})
+                    continue
+                doc = await collection.find_one({"_id": object_id})
+                if not doc:
+                    skipped.append({"id": str(raw_id), "reason": "Not found"})
+                else:
+                    existing_cohorts = [str(c) for c in (doc.get("cohortIds") or ([doc.get("cohortId")] if doc.get("cohortId") else []))]
+                    if cohort_id in existing_cohorts:
+                        skipped.append({"id": str(raw_id), "name": doc.get("name"), "reason": "Already assigned to this cohort"})
+                    else:
+                        new_cohorts = list(dict.fromkeys(existing_cohorts + [cohort_id]))
+                        await collection.update_one(
+                            {"_id": object_id},
+                            {"$set": {"cohortIds": new_cohorts, "cohortId": doc.get("cohortId") or cohort_id}, "$push": {"cohortAssignmentHistory": {"action": "assigned", "cohortId": cohort_id, "at": datetime.now(timezone.utc)}}}
+                        )
+                        allocated += 1
+            return {"allocated": allocated, "skipped": skipped, "cohortId": cohort_id}
+
+        unique_ids = list(dict.fromkeys(str(raw_id) for raw_id in ids))
+        if len(unique_ids) > 200:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Cannot assign more than 200 trainees in a single request",
+                headers={"code": "TOO_MANY_IDS"},
+            )
+
+        batch_oid = ObjectId()
+        batch_id = str(batch_oid)
+        cohort_name = cohort.get("name", "")
+        now = datetime.now(timezone.utc)
+        cohort_name_cache: dict[str, Optional[str]] = {str(cohort_id): cohort_name}
+
+        async def _get_cohort_name(cid: str) -> Optional[str]:
+            if cid in cohort_name_cache:
+                return cohort_name_cache[cid]
+            other_name: Optional[str] = None
             try:
-                object_id = ObjectId(str(raw_id))
+                other = await db.cohorts.find_one({"_id": ObjectId(cid)}, {"name": 1})
+                if other:
+                    other_name = other.get("name")
             except Exception:
-                skipped.append({"id": str(raw_id), "reason": "Invalid ID"})
-                continue
-            doc = await collection.find_one({"_id": object_id})
-            if not doc:
-                skipped.append({"id": str(raw_id), "reason": "Not found"})
-            elif kind == "mentor":
-                existing_cohorts = [str(c) for c in (doc.get("cohortIds") or ([doc.get("cohortId")] if doc.get("cohortId") else []))]
-                if cohort_id in existing_cohorts:
-                    skipped.append({"id": str(raw_id), "name": doc.get("name"), "reason": "Already assigned to this cohort"})
-                else:
-                    new_cohorts = list(dict.fromkeys(existing_cohorts + [cohort_id]))
-                    await collection.update_one(
-                        {"_id": object_id},
-                        {"$set": {"cohortIds": new_cohorts, "cohortId": doc.get("cohortId") or cohort_id}, "$push": {"cohortAssignmentHistory": {"action": "assigned", "cohortId": cohort_id, "at": datetime.now(timezone.utc)}}}
-                    )
-                    allocated += 1
+                other_name = None
+            cohort_name_cache[cid] = other_name
+            return other_name
+
+        async def _record_skipped(raw_id: str, trainee_doc: dict) -> None:
+            current_cid = str(trainee_doc.get("cohortId"))
+            if current_cid == str(cohort_id):
+                skipped.append({
+                    "id": raw_id,
+                    "name": trainee_doc.get("name"),
+                    "employeeId": trainee_doc.get("employeeId", ""),
+                    "code": "ALREADY_IN_THIS_COHORT",
+                    "reason": "Already in this cohort",
+                    "currentCohortId": current_cid,
+                    "currentCohortName": cohort_name,
+                })
             else:
+                other_name = await _get_cohort_name(current_cid)
+                skipped.append({
+                    "id": raw_id,
+                    "name": trainee_doc.get("name"),
+                    "employeeId": trainee_doc.get("employeeId", ""),
+                    "code": "ASSIGNED_TO_OTHER_COHORT",
+                    "reason": f"Already assigned to {other_name}" if other_name else "Already assigned to another cohort",
+                    "currentCohortId": current_cid,
+                    "currentCohortName": other_name,
+                })
+
+        assigned: list[dict] = []
+        skipped: list[dict] = []
+        failed: list[dict] = []
+
+        for raw_id in unique_ids:
+            try:
+                object_id = ObjectId(raw_id)
+            except Exception:
+                failed.append({"id": raw_id, "code": "INVALID_ID", "reason": "Invalid ID"})
+                continue
+
+            doc = None
+            try:
+                doc = await collection.find_one({"_id": object_id})
+                if not doc:
+                    failed.append({"id": raw_id, "code": "NOT_FOUND", "reason": "Not found"})
+                    continue
+
                 if doc.get("cohortId"):
-                    skipped.append({"id": str(raw_id), "name": doc.get("name"), "reason": "Already added to a cohort"})
+                    await _record_skipped(raw_id, doc)
+                    continue
+
+                history_entry = {
+                    "fromCohortId": None,
+                    "toCohortId": cohort_id,
+                    "at": now,
+                    "bulkAssignmentId": batch_id,
+                }
+                if actor:
+                    history_entry["assignedBy"] = actor["id"]
+
+                res = await collection.update_one(
+                    {"_id": object_id, "cohortId": None},
+                    {
+                        "$set": {"cohortId": cohort_id},
+                        "$push": {"cohortAssignmentHistory": history_entry},
+                    },
+                )
+                if res.matched_count == 1 and res.modified_count == 1:
+                    assigned.append({
+                        "id": raw_id,
+                        "name": doc.get("name"),
+                        "employeeId": doc.get("employeeId", ""),
+                    })
                 else:
-                    await collection.update_one(
-                        {"_id": object_id, "cohortId": None},
-                        {"$set": {"cohortId": cohort_id}, "$push": {"cohortAssignmentHistory": {"fromCohortId": None, "toCohortId": cohort_id, "at": datetime.now(timezone.utc)}}}
-                    )
-                    allocated += 1
-        return {"allocated": allocated, "skipped": skipped, "cohortId": cohort_id}
+                    latest = await collection.find_one({"_id": object_id})
+                    if not latest:
+                        failed.append({"id": raw_id, "code": "NOT_FOUND", "reason": "Not found"})
+                    elif latest.get("cohortId"):
+                        await _record_skipped(raw_id, latest)
+                    else:
+                        failed.append({
+                            "id": raw_id,
+                            "name": doc.get("name"),
+                            "code": "UPDATE_FAILED",
+                            "reason": "Could not assign trainee",
+                        })
+            except Exception as exc:
+                failed.append({
+                    "id": raw_id,
+                    "name": doc.get("name") if isinstance(doc, dict) else None,
+                    "code": "UPDATE_FAILED",
+                    "reason": str(exc) or "Failed to update trainee",
+                })
+
+        summary = {
+            "requested": len(unique_ids),
+            "assigned": len(assigned),
+            "skipped": len(skipped),
+            "failed": len(failed),
+        }
+        await db.cohortBulkAssignments.insert_one({
+            "_id": batch_oid,
+            "cohortId": cohort_id,
+            "cohortName": cohort_name,
+            "performedBy": actor["id"] if actor else None,
+            "performedByName": actor.get("name") if actor else None,
+            "requestedIds": unique_ids,
+            "assigned": assigned,
+            "skipped": skipped,
+            "failed": failed,
+            "summary": summary,
+            "createdAt": now,
+        })
+
+        return {
+            "allocated": len(assigned),
+            "skipped": skipped,
+            "cohortId": cohort_id,
+            "cohortName": cohort_name,
+            "batchId": batch_id,
+            "assigned": assigned,
+            "failed": failed,
+            "summary": summary,
+        }
 
     @staticmethod
     async def add_to_cohort_directly(

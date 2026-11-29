@@ -8,8 +8,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import settings
 from app.core.db import connect_to_mongo, close_mongo_connection
 from app.routers import (
-    auth, users, cohorts, nominations, assignments, templates, mentor, dashboards, talentnext, admin_users, nominator, batches, sessions
+    auth, users, cohorts, nominations, bulk_nominations, assignments, templates, mentor, dashboards, talentnext, admin_users, nominator, batches, sessions
 )
+from app.services.bulk_upload.config import BulkUploadError
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -69,12 +70,18 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         content={"detail": detail, "code": "VALIDATION_ERROR"}
     )
 
+@app.exception_handler(BulkUploadError)
+async def bulk_upload_exception_handler(request: Request, exc: BulkUploadError):
+    content = {"detail": exc.detail, "code": exc.code, **exc.extra}
+    return JSONResponse(status_code=exc.status_code, content=content)
+
 # Include Routers under /api
 api_prefix = settings.API_V1_STR
 app.include_router(auth.router, prefix=api_prefix)
 app.include_router(users.router, prefix=api_prefix)
 app.include_router(cohorts.router, prefix=api_prefix)
 app.include_router(nominations.router, prefix=api_prefix)
+app.include_router(bulk_nominations.router, prefix=api_prefix)
 app.include_router(batches.router, prefix=api_prefix)
 app.include_router(sessions.router, prefix=api_prefix)
 app.include_router(assignments.router, prefix=api_prefix)

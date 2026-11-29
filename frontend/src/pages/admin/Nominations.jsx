@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Copy, KeyRound, Search, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
+import { Award, Copy, Download, KeyRound, Search, Upload, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Badge } from '../../components/Badge';
 import { Modal } from '../../components/Modal';
 import { DataTable, PersonCell } from '../../components/DataTable';
 import { NomineeForm } from '../../components/NomineeForm';
+import { BulkUploadModal } from '../../components/bulk/BulkUploadModal';
+import { BulkAssignCohortModal } from '../../components/BulkAssignCohortModal';
+import { downloadBulkFile, extractApiErrorMessage, getBulkEndpointBase } from '../../components/bulk/useBulkUpload';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString() : '—');
@@ -37,6 +40,10 @@ export function Nominations() {
   const [selectedNominatorId, setSelectedNominatorId] = useState(null);
   const [detailsTab, setDetailsTab] = useState('mentors');
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isBulkOpen, setIsBulkOpen] = useState(false);
+  const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
+  const [selectedRowsMap, setSelectedRowsMap] = useState({});
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
   const debouncedSearch = useDebouncedValue(search);
 
   useEffect(() => {
@@ -44,8 +51,14 @@ export function Nominations() {
     setPage(1);
     setEditingNominee(null);
     setDetailsNominee(null);
+    setIsBulkOpen(false);
+    setIsBulkAssignOpen(false);
+    setSelectedRowsMap({});
   }, [activeTab]);
   useEffect(() => setPage(1), [debouncedSearch, allocation, nominatorFilter, limit]);
+  useEffect(() => {
+    setSelectedRowsMap({});
+  }, [debouncedSearch, allocation, nominatorFilter]);
 
   const { data: nominees, isLoading: nomineesLoading } = useQuery({
     queryKey: ['adminNominees', kind, allocation, nominatorFilter, debouncedSearch, page, limit],
@@ -283,6 +296,49 @@ export function Nominations() {
   ];
 
   const personLabel = kind === 'trainee' ? 'Trainee' : 'Mentor';
+  const pluralLabel = kind === 'trainee' ? 'Trainees' : 'Mentors';
+  const isTraineesTab = activeTab === 'trainees';
+  const selectedTraineeIds = Object.keys(selectedRowsMap);
+  const selectedTraineeRows = Object.values(selectedRowsMap);
+
+  const handleTraineeSelectionChange = (nextIds) => {
+    const currentById = Object.fromEntries((nominees?.items || []).map((row) => [row.id, row]));
+    setSelectedRowsMap((prev) => {
+      const nextMap = {};
+      for (const id of nextIds) {
+        const existing = prev[id];
+        const current = currentById[id];
+        const source = current || existing;
+        if (source) {
+          nextMap[id] = {
+            id: source.id,
+            name: source.name,
+            email: source.email,
+            employeeId: source.employeeId,
+            cohortId: source.cohortId || null,
+            cohortName: source.cohortName || null,
+          };
+        }
+      }
+      return nextMap;
+    });
+  };
+
+  const handleDownloadTemplate = async () => {
+    setIsDownloadingTemplate(true);
+    try {
+      await downloadBulkFile(
+        `${getBulkEndpointBase(kind)}/template`,
+        `${kind}s_bulk_upload_template.xlsx`
+      );
+      showToast(`${pluralLabel} template downloaded`);
+    } catch (err) {
+      const msg = await extractApiErrorMessage(err, 'Failed to download template');
+      showToast(msg, 'error');
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -342,19 +398,64 @@ export function Nominations() {
                 <option key={nominator.id} value={nominator.id}>{nominator.name}</option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={() => setIsAddOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            >
-              <UserPlus className="w-4 h-4 text-emerald-600" /> Add {personLabel}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsAddOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                <UserPlus className="w-4 h-4 text-emerald-600" /> Add {personLabel}
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                disabled={isDownloadingTemplate}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Download className="w-4 h-4 text-slate-600" />
+                {isDownloadingTemplate ? 'Downloading…' : 'Download Template'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsBulkOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+              >
+                <Upload className="w-4 h-4" /> Bulk Upload {pluralLabel}
+              </button>
+            </div>
           </div>
+
+          {isTraineesTab && selectedTraineeIds.length > 0 && (
+            <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs font-bold text-slate-800">
+                  {selectedTraineeIds.length} trainee{selectedTraineeIds.length === 1 ? '' : 's'} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRowsMap({})}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-800"
+                >
+                  Clear selection
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkAssignOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+              >
+                <Users className="w-4 h-4" /> Bulk Assign to Cohort
+              </button>
+            </div>
+          )}
 
           <DataTable
             columns={nomineeColumns}
             rows={nominees?.items || []}
             loading={nomineesLoading}
+            selectable={isTraineesTab}
+            selectedIds={isTraineesTab ? selectedTraineeIds : []}
+            onSelectionChange={isTraineesTab ? handleTraineeSelectionChange : undefined}
             emptyMessage={
               debouncedSearch || nominatorFilter || allocation !== 'all'
                 ? `No ${kind}s match these filters.`
@@ -387,6 +488,28 @@ export function Nominations() {
           />
         </div>
       )}
+
+      {/* Bulk assign selected trainees to one cohort */}
+      <BulkAssignCohortModal
+        isOpen={isBulkAssignOpen}
+        onClose={() => setIsBulkAssignOpen(false)}
+        selectedRows={selectedTraineeRows}
+        onDone={() => {
+          setSelectedRowsMap({});
+          setIsBulkAssignOpen(false);
+        }}
+      />
+
+      {/* Bulk upload modal (trainees or mentors) */}
+      <BulkUploadModal
+        kind={kind}
+        isOpen={isBulkOpen}
+        onClose={() => setIsBulkOpen(false)}
+        onImported={() => {
+          queryClient.invalidateQueries({ queryKey: ['adminNominees'] });
+          queryClient.invalidateQueries({ queryKey: ['nomineePool'] });
+        }}
+      />
 
       {/* Add nominee manually (admin) */}
       <Modal isOpen={isAddOpen} onClose={() => setIsAddOpen(false)} title={`Add ${personLabel}`} maxWidth="max-w-lg">
@@ -472,11 +595,11 @@ export function Nominations() {
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">Employee ID *</label>
-            <input required value={newEmployeeId} onChange={(e) => setNewEmployeeId(e.target.value)} placeholder="Employee ID" className={inputClass} />
+            <input required inputMode="numeric" pattern="[0-9]{7}" maxLength={7} title="Enter exactly 7 digits" value={newEmployeeId} onChange={(e) => setNewEmployeeId(e.target.value.replace(/\D/g, '').slice(0, 7))} placeholder="1234567" className={inputClass} />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">Email *</label>
-            <input required type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="name@example.com" className={inputClass} />
+            <input required type="email" pattern="[^\s@]+@mphasis\.com" title="Use an @mphasis.com email address" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="name@mphasis.com" className={inputClass} />
           </div>
           <p className="rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
             A temporary password is generated from the name and employee ID. The nominator must change it at first sign-in.
