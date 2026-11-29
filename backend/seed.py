@@ -44,7 +44,7 @@ async def run_seed() -> None:
             "trainingTemplates", "cohortTrainingPlans", "feedbackTemplates",
             "cohortFeedbackForms", "progress", "feedbackResponses",
             "talentnextCourses", "talentnextProgress", "batches", "sessions",
-            "attendance", "activity_logs",
+            "attendance", "batchAssignments", "batchAssignmentFiles", "activity_logs",
         ]
         for collection in reset_collections:
             await db[collection].delete_many({})

@@ -133,6 +133,7 @@ erDiagram
         string strengths
         string growthAreas
         string recommendation
+        boolean mentorshipSkill "requires ready_now"
         date submittedAt
         date updatedAt
     }
@@ -157,6 +158,30 @@ erDiagram
         string status
         ObjectId_array traineeIds
         string timezone
+    }
+
+    BATCH_ASSIGNMENTS {
+        ObjectId _id PK
+        string batchId FK
+        string cohortId FK
+        string mentorId FK
+        string title
+        string instructions
+        date dueAt
+        number maxScore "10"
+        object grades "traineeId to score out of 10"
+        object files "traineeId to file metadata"
+    }
+
+    BATCH_ASSIGNMENT_FILES {
+        ObjectId _id PK
+        string assignmentId FK
+        string traineeId FK
+        string filename
+        string contentType
+        number size
+        binary fileData
+        date uploadedAt
     }
 
     SESSIONS {
@@ -186,6 +211,9 @@ erDiagram
     MENTORS ||--o{ BATCHES : creates
     BATCHES }o--o{ TRAINEES : "traineeIds membership"
     BATCHES ||--o{ SESSIONS : schedules
+    BATCHES ||--o{ BATCH_ASSIGNMENTS : assigns
+    MENTORS ||--o{ BATCH_ASSIGNMENTS : creates
+    BATCH_ASSIGNMENTS ||--o{ BATCH_ASSIGNMENT_FILES : attaches
     MENTORS ||--o{ SESSIONS : leads
     TRAINEES ||--o{ PROGRESS : tracks
     TRAINEES ||--o{ FEEDBACK_RESPONSES : receives

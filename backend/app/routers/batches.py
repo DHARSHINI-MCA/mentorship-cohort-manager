@@ -647,6 +647,13 @@ async def delete_batch(
 
         session_oids = [item["_id"] for item in sessions]
         session_refs = [ref for oid in session_oids for ref in (oid, str(oid))]
+        assignments = await db.batchAssignments.find(
+            {"batchId": {"$in": [batch_id, str(batch_oid)]}}, {"_id": 1}
+        ).to_list(length=None)
+        assignment_ids = [str(item["_id"]) for item in assignments]
+        if assignment_ids:
+            await db.batchAssignmentFiles.delete_many({"assignmentId": {"$in": assignment_ids}})
+            await db.batchAssignments.delete_many({"_id": {"$in": [item["_id"] for item in assignments]}})
         # Attendance is stored both embedded in sessions and, for legacy data,
         # in a separate collection. Remove dependent records before parent docs.
         if session_refs:

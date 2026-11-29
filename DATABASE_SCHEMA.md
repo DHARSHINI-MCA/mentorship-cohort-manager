@@ -243,6 +243,7 @@ One leadership evaluation per trainee and cohort. A mentor may update their exis
   strengths: String,
   growthAreas: String,
   recommendation: "ready_now" | "ready_with_coaching" | "not_yet_ready",
+  mentorshipSkill: Boolean,            // true only with ready_now recommendation
   competencyAverage: Number,
   behaviorAverage: Number,
   attendance: {
@@ -283,6 +284,8 @@ totalScore        = competencyPoints + behaviorPoints + attendancePoints
 ```
 
 Attendance contributes 10% of the total (below the 15% ceiling). Only completed sessions with recorded attendance are counted. An unmarked session does not enter the denominator; if no attendance has been marked, attendance contributes zero. `present` and `late` count as attended; `absent` and `excused` do not. Each rating is 1–5, linearly mapped so that 1 is zero points and 5 is the category maximum. Values are rounded to two decimal places.
+
+The mentor may mark `mentorshipSkill` only when the recommendation is `ready_now`; the API enforces this rule. The cohort's **Mentorship Skills** admin tab lists evaluations where both `mentorshipSkill` is true and the recommendation is `ready_now`.
 
 ### `talentnextCourses` and `talentnextProgress`
 
@@ -329,6 +332,57 @@ A mentor-created group of trainees within a cohort.
 ```
 
 A trainee can belong to at most one active batch at a time. The application enforces this rule.
+
+### `batchAssignments`
+
+Mentor-created work that applies to one batch. A batch may have any number of assignments. Only the mentor who owns the batch can create, list, grade, or delete its assignments; cohort access must also be active.
+
+```js
+{
+  _id: ObjectId,
+  batchId: String,                  // owning batch
+  batchName: String?,
+  cohortId: String,
+  mentorId: String,
+  title: String,
+  instructions: String,
+  dueAt: Date,                      // must be in the future at creation
+  maxScore: 10,
+  grades: {
+    [traineeId: string]: {
+      score: Number,                 // 0–10
+      gradedAt: Date
+    }
+  },
+  files: {
+    [traineeId: string]: {
+      filename: String,
+      contentType: String,
+      size: Number,
+      uploadedAt: Date
+    }
+  },
+  createdAt: Date,
+  updatedAt: Date
+}
+```
+
+File bytes are stored separately in `batchAssignmentFiles` so the assignment document stays small. Each trainee has one replaceable file per assignment, with a 10 MB upload limit.
+
+```js
+{
+  _id: ObjectId,
+  assignmentId: String,
+  traineeId: String,
+  filename: String,
+  contentType: String,
+  size: Number,
+  fileData: BinData,
+  uploadedAt: Date
+}
+```
+
+Indexes on `(batchId, dueAt)` and unique `(assignmentId, traineeId)` support batch listing and enforce one file per trainee per assignment. Deleting an assignment or its batch removes associated files and scores.
 
 ### `sessions`
 

@@ -551,6 +551,7 @@ export default function BatchManagement() {
           setTraineeLocationFilter('');
         }}
         title="Create New Batch"
+        fullScreen
       >
         <form onSubmit={handleCreateSubmit}>
           <div className="form-group">
@@ -659,6 +660,7 @@ export default function BatchManagement() {
           setTraineeLocationFilter('');
         }}
         title={currentBatch?.name || 'Batch Details'}
+        fullScreen
       >
         {currentBatch && (
           <div className="batch-detail">

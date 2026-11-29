@@ -92,6 +92,8 @@ class EvaluationService:
                 raise HTTPException(status_code=422, detail="Ratings must be whole numbers from 1 to 5")
         if not request.strengths.strip() or not request.growthAreas.strip():
             raise HTTPException(status_code=422, detail="Strengths and growth areas are required")
+        if request.mentorshipSkill and request.recommendation != "ready_now":
+            raise HTTPException(status_code=422, detail="Mentorship skills can only be marked for trainees recommended as ready now")
 
         cohort = await db.cohorts.find_one({"_id": ObjectId(actual_cohort_id)})
         attendance = await EvaluationService._attendance_for_trainee(db, trainee, actual_cohort_id)
@@ -117,6 +119,7 @@ class EvaluationService:
             "strengths": request.strengths.strip(),
             "growthAreas": request.growthAreas.strip(),
             "recommendation": request.recommendation,
+            "mentorshipSkill": request.mentorshipSkill and request.recommendation == "ready_now",
             "competencyAverage": competency_average,
             "behaviorAverage": behavior_average,
             "attendance": attendance,

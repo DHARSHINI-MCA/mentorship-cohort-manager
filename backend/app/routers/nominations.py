@@ -96,12 +96,14 @@ async def admin_list_mentor_nominees(
     allocation: str = Query("all", pattern=ALLOCATION_PATTERN),
     search: Optional[str] = Query(None),
     nominator_id: Optional[str] = Query(None),
+    location: Optional[str] = Query(None),
+    cohort_id: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await NominationService.list_pool(db, "mentor", allocation, search, nominator_id, page, limit)
+    return await NominationService.list_pool(db, "mentor", allocation, search, nominator_id, page, limit, location, cohort_id)
 
 
 @router.get("/nominations/trainees")
@@ -109,12 +111,25 @@ async def admin_list_trainee_nominees(
     allocation: str = Query("all", pattern=ALLOCATION_PATTERN),
     search: Optional[str] = Query(None),
     nominator_id: Optional[str] = Query(None),
+    location: Optional[str] = Query(None),
+    cohort_id: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await NominationService.list_pool(db, "trainee", allocation, search, nominator_id, page, limit)
+    return await NominationService.list_pool(db, "trainee", allocation, search, nominator_id, page, limit, location, cohort_id)
+
+
+@router.get("/nominations/filter-options")
+async def admin_nomination_filter_options(
+    kind: str = Query(..., pattern="^(mentor|trainee)$"),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin),
+):
+    collection = "mentors" if kind == "mentor" else "trainees"
+    locations = await db[collection].distinct("location")
+    return {"locations": sorted({value.strip() for value in locations if isinstance(value, str) and value.strip()}, key=str.casefold)}
 
 # ---------------------------------------------------------------------------
 # Cohort membership (admin adds nominees to a cohort, then assigns mentors)

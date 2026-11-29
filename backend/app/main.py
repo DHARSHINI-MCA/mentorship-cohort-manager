@@ -8,7 +8,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.core.config import settings
 from app.core.db import connect_to_mongo, close_mongo_connection
 from app.routers import (
-    auth, users, cohorts, nominations, assignments, templates, mentor, dashboards, talentnext, admin_users, nominator, batches, sessions
+    auth, users, cohorts, nominations, assignments, templates, mentor, dashboards, talentnext, admin_users, nominator, batches, sessions, batch_assignments
 )
 
 @asynccontextmanager
@@ -76,6 +76,7 @@ app.include_router(users.router, prefix=api_prefix)
 app.include_router(cohorts.router, prefix=api_prefix)
 app.include_router(nominations.router, prefix=api_prefix)
 app.include_router(batches.router, prefix=api_prefix)
+app.include_router(batch_assignments.router, prefix=api_prefix)
 app.include_router(sessions.router, prefix=api_prefix)
 app.include_router(assignments.router, prefix=api_prefix)
 app.include_router(templates.router, prefix=api_prefix)

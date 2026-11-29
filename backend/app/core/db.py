@@ -59,6 +59,10 @@ async def init_indexes():
         [("traineeId", pymongo.ASCENDING), ("cohortId", pymongo.ASCENDING)],
         unique=True
     )
+    await db.batchAssignments.create_index([("batchId", pymongo.ASCENDING), ("dueAt", pymongo.ASCENDING)])
+    await db.batchAssignmentFiles.create_index(
+        [("assignmentId", pymongo.ASCENDING), ("traineeId", pymongo.ASCENDING)], unique=True
+    )
     
     # Batches indexes
     await db.batches.create_index([("mentorId", pymongo.ASCENDING)])

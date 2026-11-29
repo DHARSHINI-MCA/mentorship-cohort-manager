@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Copy, KeyRound, Search, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
+import { Award, Copy, Download, KeyRound, Search, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Badge } from '../../components/Badge';
@@ -29,8 +29,11 @@ export function Nominations() {
   const [search, setSearch] = useState('');
   const [allocation, setAllocation] = useState('all');
   const [nominatorFilter, setNominatorFilter] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [cohortFilter, setCohortFilter] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
+  const [isExporting, setIsExporting] = useState(false);
   const [editingNominee, setEditingNominee] = useState(null);
   const [detailsNominee, setDetailsNominee] = useState(null);
   const [selectedCohortIds, setSelectedCohortIds] = useState([]);
@@ -41,19 +44,23 @@ export function Nominations() {
 
   useEffect(() => {
     setSearch('');
+    setLocationFilter('');
+    setCohortFilter('');
     setPage(1);
     setEditingNominee(null);
     setDetailsNominee(null);
   }, [activeTab]);
-  useEffect(() => setPage(1), [debouncedSearch, allocation, nominatorFilter, limit]);
+  useEffect(() => setPage(1), [debouncedSearch, allocation, nominatorFilter, locationFilter, cohortFilter, limit]);
 
   const { data: nominees, isLoading: nomineesLoading } = useQuery({
-    queryKey: ['adminNominees', kind, allocation, nominatorFilter, debouncedSearch, page, limit],
+    queryKey: ['adminNominees', kind, allocation, nominatorFilter, locationFilter, cohortFilter, debouncedSearch, page, limit],
     queryFn: async () => {
       const res = await api.get(`/nominations/${kind}s`, {
         params: {
           allocation,
           nominator_id: nominatorFilter || undefined,
+          location: locationFilter || undefined,
+          cohort_id: cohortFilter || undefined,
           search: debouncedSearch || undefined,
           page,
           limit,
@@ -70,10 +77,15 @@ export function Nominations() {
     queryFn: async () => (await api.get('/users/nominators')).data,
   });
 
+  const { data: filterOptions = { locations: [] } } = useQuery({
+    queryKey: ['nominationFilterOptions', kind],
+    queryFn: async () => (await api.get('/nominations/filter-options', { params: { kind } })).data,
+    enabled: isNomineeTab,
+  });
+
   const { data: cohortsData } = useQuery({
     queryKey: ['cohorts', 'forAllocation'],
     queryFn: async () => (await api.get('/cohorts?limit=100')).data,
-    enabled: !!editingNominee,
   });
   const openCohorts = (cohortsData?.items || []).filter((cohort) => cohort.status !== 'closed'
     || (editingNominee?.cohortIds || (editingNominee?.cohortId ? [editingNominee.cohortId] : [])).includes(cohort.id));
@@ -284,6 +296,72 @@ export function Nominations() {
 
   const personLabel = kind === 'trainee' ? 'Trainee' : 'Mentor';
 
+  const exportNominees = async () => {
+    setIsExporting(true);
+    try {
+      const params = {
+        allocation,
+        nominator_id: nominatorFilter || undefined,
+        location: locationFilter || undefined,
+        cohort_id: cohortFilter || undefined,
+        search: debouncedSearch || undefined,
+        page: 1,
+        limit: 100,
+      };
+      const firstPage = (await api.get(`/nominations/${kind}s`, { params })).data;
+      const allRows = [...(firstPage.items || [])];
+      const total = Number(firstPage.total) || allRows.length;
+      const pageCount = Math.ceil(total / params.limit);
+      for (let currentPage = 2; currentPage <= pageCount; currentPage += 1) {
+        const response = await api.get(`/nominations/${kind}s`, { params: { ...params, page: currentPage } });
+        allRows.push(...(response.data.items || []));
+      }
+
+      const columns = kind === 'mentor'
+        ? [
+          ['Mentor', (row) => row.name],
+          ['Email', (row) => row.email],
+          ['Employee ID', (row) => row.employeeId],
+          ['Location', (row) => row.location],
+          ['Time zone', (row) => row.timezone],
+          ['Nominated by', (row) => row.nominatorName || 'Platform Administrator'],
+          ['Date nominated', (row) => formatDate(row.createdAt)],
+          ['Cohort assignments', (row) => (row.cohortNames?.length ? row.cohortNames : (row.cohortName ? [row.cohortName] : [])).join('; ') || 'Unassigned'],
+          ['Global account', (row) => row.isActive ? 'Active' : 'Inactive'],
+        ]
+        : [
+          ['Trainee', (row) => row.name],
+          ['Email', (row) => row.email],
+          ['Employee ID', (row) => row.employeeId],
+          ['Location', (row) => row.location],
+          ['Time zone', (row) => row.timezone],
+          ['Nominated by', (row) => row.nominatorName || 'Platform Administrator'],
+          ['Nominated on', (row) => formatDate(row.createdAt)],
+          ['Cohort', (row) => (row.cohortNames?.length ? row.cohortNames : (row.cohortName ? [row.cohortName] : [])).join('; ') || 'Not in a cohort'],
+        ];
+      const escapeCsv = (value) => {
+        let text = value == null ? '' : String(value);
+        if (/^[\s]*[=+@\-]/.test(text)) text = `'${text}`;
+        return `"${text.replaceAll('"', '""')}"`;
+      };
+      const csv = [columns.map(([header]) => escapeCsv(header)).join(','), ...allRows.map((row) => columns.map(([, getValue]) => escapeCsv(getValue(row))).join(','))].join('\r\n');
+      const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = `nominated-${kind}s-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+      showToast(`Exported ${allRows.length} ${kind}${allRows.length === 1 ? '' : 's'} to CSV`);
+    } catch (error) {
+      showToast(error.response?.data?.detail || `Could not export ${kind} nominations`, 'error');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -342,6 +420,32 @@ export function Nominations() {
                 <option key={nominator.id} value={nominator.id}>{nominator.name}</option>
               ))}
             </select>
+            <select
+              aria-label="Filter nominations by location"
+              value={locationFilter}
+              onChange={(event) => setLocationFilter(event.target.value)}
+              className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
+            >
+              <option value="">All locations</option>
+              {(filterOptions.locations || []).map((location) => <option key={location} value={location}>{location}</option>)}
+            </select>
+            <select
+              aria-label="Filter nominations by cohort"
+              value={cohortFilter}
+              onChange={(event) => setCohortFilter(event.target.value)}
+              className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
+            >
+              <option value="">All cohorts</option>
+              {(cohortsData?.items || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
+            </select>
+            <button
+              type="button"
+              onClick={exportNominees}
+              disabled={isExporting}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+            >
+              <Download className="h-4 w-4 text-indigo-600" /> {isExporting ? 'Exporting…' : 'Export'}
+            </button>
             <button
               type="button"
               onClick={() => setIsAddOpen(true)}
@@ -356,7 +460,7 @@ export function Nominations() {
             rows={nominees?.items || []}
             loading={nomineesLoading}
             emptyMessage={
-              debouncedSearch || nominatorFilter || allocation !== 'all'
+              debouncedSearch || nominatorFilter || locationFilter || cohortFilter || allocation !== 'all'
                 ? `No ${kind}s match these filters.`
                 : `No ${kind}s have been nominated yet.`
             }

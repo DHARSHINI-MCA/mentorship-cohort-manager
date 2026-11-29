@@ -66,6 +66,10 @@ The dedicated demo nominator helper is `backend/create_demo_nominator.py`; its u
 
 Mentors can submit or update a leadership evaluation for their assigned trainee. Admins can review the scores, attendance, written strengths and growth areas, and recommendation in the cohort's **Leadership** section. The evaluation is unique per trainee and cohort and uses five competencies, six leadership behaviors, and attendance from completed sessions.
 
+When a mentor selects **Ready now**, they can also mark whether the trainee has mentorship skills. Admins can review the trainees marked this way in the cohort's **Mentorship Skills** section. The backend requires a `ready_now` recommendation whenever this flag is true.
+
+Mentors can create any number of assignments for batches they own, set a deadline, attach or replace a file for each trainee, record each trainee's score out of 10, and delete assignments. Assignments are scoped to the selected batch; uploaded files are stored in MongoDB (maximum 10 MB each).
+
 Each rating is an integer from 1 to 5. The total is out of 100, with attendance weighted at **10%** (below the requested 15% ceiling):
 
 ```text

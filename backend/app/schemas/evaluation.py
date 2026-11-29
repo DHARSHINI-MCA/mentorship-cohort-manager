@@ -9,3 +9,4 @@ class MentorEvaluationRequest(BaseModel):
     strengths: str = Field(min_length=1, max_length=5000)
     growthAreas: str = Field(min_length=1, max_length=5000)
     recommendation: Literal["ready_now", "ready_with_coaching", "not_yet_ready"]
+    mentorshipSkill: bool = False

@@ -60,6 +60,7 @@ export function MentorEvaluationModal({ isOpen, onClose, trainee, cohortId, eval
   const [strengths, setStrengths] = useState('');
   const [growthAreas, setGrowthAreas] = useState('');
   const [recommendation, setRecommendation] = useState('');
+  const [mentorshipSkill, setMentorshipSkill] = useState(false);
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
@@ -71,6 +72,7 @@ export function MentorEvaluationModal({ isOpen, onClose, trainee, cohortId, eval
     setStrengths(evaluation?.strengths || '');
     setGrowthAreas(evaluation?.growthAreas || '');
     setRecommendation(evaluation?.recommendation || '');
+    setMentorshipSkill(Boolean(evaluation?.mentorshipSkill));
   }, [isOpen, evaluation]);
 
   const scoreSummary = useMemo(() => {
@@ -92,6 +94,7 @@ export function MentorEvaluationModal({ isOpen, onClose, trainee, cohortId, eval
         strengths,
         growthAreas,
         recommendation,
+        mentorshipSkill: recommendation === 'ready_now' && mentorshipSkill,
       }, { params: cohortId ? { cohort_id: cohortId } : {} });
       return response.data;
     },
@@ -152,11 +155,25 @@ export function MentorEvaluationModal({ isOpen, onClose, trainee, cohortId, eval
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               {Object.entries(recommendationLabels).map(([value, label]) => (
-                <button key={value} type="button" onClick={() => setRecommendation(value)} className={`rounded-xl border p-4 text-left text-sm font-bold ${recommendation === value ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-100' : 'border-slate-200 text-slate-700 hover:border-slate-300'}`}>
+                <button key={value} type="button" onClick={() => { setRecommendation(value); if (value !== 'ready_now') setMentorshipSkill(false); }} className={`rounded-xl border p-4 text-left text-sm font-bold ${recommendation === value ? 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-100' : 'border-slate-200 text-slate-700 hover:border-slate-300'}`}>
                   <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100">{recommendation === value ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : '•'}</span>{label}
                 </button>
               ))}
             </div>
+            {recommendation === 'ready_now' && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm">
+                <input
+                  type="checkbox"
+                  checked={mentorshipSkill}
+                  onChange={(event) => setMentorshipSkill(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-emerald-700"
+                />
+                <span>
+                  <span className="block font-bold text-emerald-950">Mentorship skills</span>
+                  <span className="mt-1 block text-xs text-emerald-800">Mark this trainee as having the skills to mentor others. Admins can review this in the cohort.</span>
+                </span>
+              </label>
+            )}
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
               <div className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-800"><ClipboardCheck className="h-4 w-4 text-emerald-700" /> Score Summary · out of 100</div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

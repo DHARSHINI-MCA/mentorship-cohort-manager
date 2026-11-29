@@ -280,6 +280,8 @@ class NominationService:
         nominator_id: Optional[str] = None,
         page: int = 1,
         limit: int = 25,
+        location: Optional[str] = None,
+        cohort_id: Optional[str] = None,
     ) -> dict:
         """Admin view of every nominated mentor/trainee, with their nominator and
         (if any) the cohort they were added to."""
@@ -320,6 +322,20 @@ class NominationService:
                 except Exception:
                     pass
                 filters.append({"nominatedBy": {"$in": nominator_ids_to_match}})
+
+        if location:
+            filters.append({"location": location})
+
+        if cohort_id:
+            cohort_ids_to_match = [cohort_id]
+            try:
+                cohort_ids_to_match.append(ObjectId(cohort_id))
+            except Exception:
+                pass
+            filters.append({"$or": [
+                {"cohortId": {"$in": cohort_ids_to_match}},
+                {"cohortIds": {"$in": cohort_ids_to_match}},
+            ]})
 
         if search:
             pattern = {"$regex": re.escape(search.strip()), "$options": "i"}

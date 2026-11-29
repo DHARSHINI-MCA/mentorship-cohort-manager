@@ -27,6 +27,13 @@ class CohortService:
         batches = await db.batches.find(cohort_query, {"_id": 1}).to_list(None)
 
         batch_oids = [batch["_id"] for batch in batches]
+        assignment_refs = await db.batchAssignments.find(
+            {"cohortId": {"$in": [cohort_id, str(cohort_oid)]}}, {"_id": 1}
+        ).to_list(None)
+        assignment_ids = [str(assignment["_id"]) for assignment in assignment_refs]
+        if assignment_ids:
+            await db.batchAssignmentFiles.delete_many({"assignmentId": {"$in": assignment_ids}})
+            await db.batchAssignments.delete_many({"_id": {"$in": [item["_id"] for item in assignment_refs]}})
         sessions = await db.sessions.find({"batchId": {"$in": batch_oids}}, {"_id": 1}).to_list(None) if batch_oids else []
         session_oids = [session["_id"] for session in sessions]
         if session_oids:
